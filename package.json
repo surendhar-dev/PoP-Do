@@ -1,0 +1,16 @@
+{
+  "name": "popdo",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "tauri": "tauri",
+    "android:init": "tauri android init && node scripts/setup-android.mjs",
+    "android:dev": "tauri android dev",
+    "android:apk": "tauri android build --apk --target aarch64",
+    "android:apk:debug": "tauri android build --apk --debug --target aarch64",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
