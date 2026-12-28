@@ -64,6 +64,79 @@ function toast(message) {
   toastTimer = setTimeout(() => box.classList.remove("show"), 2200);
 }
 
+const greeting = (hour) =>
+  hour < 5 || hour >= 23 ? "Night owl?"
+    : hour < 12 ? "Good morning!"
+    : hour < 16 ? "Good afternoon!"
+    : hour < 20 ? "Good evening!"
+    : "Good night!";
+
+// ---------- Motion ----------
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+// Returns null when the phone asks for reduced motion.
+const animate = (node, frames, options) =>
+  calm.matches ? null : node.animate(frames, { duration: 320, easing: "cubic-bezier(.22,1,.36,1)", ...options });
+
+const box = (rect) => ({ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+
+// A plain coloured shape that travels between two elements' positions.
+let ghost = null;
+function morph(from, to, fadeOut = false) {
+  ghost?.remove();
+  const shape = (node) => {
+    const style = getComputedStyle(node);
+    return { ...box(node.getBoundingClientRect()), backgroundColor: style.backgroundColor, borderRadius: style.borderRadius };
+  };
+  const first = shape(from);
+  const last = shape(to);
+  const node = el("div", { className: "morph" });
+  const motion = animate(node, [{ ...first, opacity: 1 }, { ...last, opacity: fadeOut ? 0 : 1 }], { fill: "forwards" });
+  if (!motion) return null;
+  document.body.append((ghost = node));
+  return motion.finished.catch(() => {}).then(() => node.remove());
+}
+
+// ---------- Reminders (Android does the alarms; Rust decides what they are) ----------
+let sentPlan = "";
+async function syncReminders() {
+  if (!window.AndroidShell) return;
+  const plan = JSON.stringify(await invoke("get_plan"));
+  if (plan === sentPlan) return;
+  sentPlan = plan;
+  window.AndroidShell.syncReminders(plan);
+}
+
+const SOUND_NAMES = { soft: "Soft chime", bright: "Bright bell", urgent: "Urgent alert" };
+
+function renderSounds() {
+  for (const panel of $$(".sound")) {
+    const sound = state.view.sounds[panel.dataset.priority];
+    panel.querySelector("small").textContent = sound.key === "custom" ? sound.name || "Your MP3" : SOUND_NAMES[sound.key];
+    panel.querySelectorAll("[data-sound]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.sound === sound.key));
+  }
+  $("#allow").hidden = !window.AndroidShell || window.AndroidShell.notificationsAllowed();
+}
+
+async function chooseSound(priority, sound) {
+  try {
+    await invoke("set_sound", { priority, sound });
+  } catch (error) {
+    toast(String(error));
+  }
+  await refresh();
+}
+
+const play = (sound) => window.AndroidShell?.previewSound(sound.key, sound.uri ?? "");
+
+// Called by MainActivity.kt.
+window.onSoundPicked = async (priority, name, uri) => {
+  const sound = { key: "custom", name, uri };
+  await chooseSound(priority, sound);
+  play(sound);
+};
+window.onSoundError = (message) => toast(message);
+window.onPermissionChanged = () => state.view && renderSounds();
+
 // ---------- Rendering ----------
 let latestRequest = 0;
 async function refresh() {
@@ -74,6 +147,7 @@ async function refresh() {
   if (request !== latestRequest) return; // a newer search is already on its way
   state.view = view;
   render();
+  await syncReminders();
 }
 
 function render() {
@@ -81,8 +155,7 @@ function render() {
   applyTheme(view.theme);
 
   const hour = new Date().getHours();
-  $("#greeting").textContent =
-    hour < 5 ? "Night owl?" : hour < 12 ? "Good morning!" : hour < 17 ? "Good afternoon!" : "Good evening!";
+  $("#greeting").textContent = greeting(hour);
   $("#today-label").textContent = format(fromISO(state.today), { weekday: "long", day: "numeric", month: "long" });
   $("#day-heading").textContent =
     state.selected === state.today
@@ -90,6 +163,8 @@ function render() {
       : format(fromISO(state.selected), { weekday: "short", day: "numeric", month: "short" });
 
   renderDates();
+  renderCalendar();
+  renderSounds();
   renderCards($("#day-list"), view.day, {
     title: "Nothing planned",
     text: "Tap + to add something for this day.",
@@ -166,8 +241,15 @@ function renderCards(list, tasks, empty) {
     );
     return;
   }
-  const alreadyShown = new Set([...list.children].map((li) => li.dataset.id));
-  list.replaceChildren(...tasks.map((task) => card(task, alreadyShown.has(String(task.id)))));
+  // Remember where each card was, so ones that move can glide to their new place.
+  const before = new Map([...list.children].map((li) => [li.dataset.id, li.getBoundingClientRect().top]));
+  list.replaceChildren(...tasks.map((task) => card(task, before.has(String(task.id)))));
+  for (const item of list.children) {
+    const moved = (before.get(item.dataset.id) ?? 0) - item.getBoundingClientRect().top;
+    if (before.has(item.dataset.id) && moved) {
+      animate(item, [{ transform: `translateY(${moved}px)` }, { transform: "none" }], { duration: 420 });
+    }
+  }
 }
 
 function card(task, seen) {
@@ -183,7 +265,7 @@ function card(task, seen) {
 
   const open = el("button", { type: "button", className: "open" },
     el("span", { className: "title", textContent: task.title }), meta);
-  open.addEventListener("click", () => openSheet(task));
+  open.addEventListener("click", () => openSheet(task, open.parentElement));
 
   const check = el("button", { type: "button", className: "check" }, el("span", { textContent: "✓" }));
   check.setAttribute("aria-pressed", task.done);
@@ -197,11 +279,18 @@ function card(task, seen) {
 
   check.addEventListener("click", async () => {
     check.disabled = true;
+    check.classList.add("pop");
     check.setAttribute("aria-pressed", !task.done);
     item.classList.toggle("done", !task.done);
     try {
       await invoke("set_done", { id: task.id, done: !task.done });
-      setTimeout(refresh, 300); // let the tick be seen before the card moves
+      setTimeout(async () => {
+        // On the Tasks screen the card leaves this tab, so slide it out first.
+        if (item.parentElement?.id === "task-list") {
+          await animate(item, [{}, { opacity: 0, transform: "translateX(40px)" }], { duration: 220, fill: "forwards" })?.finished;
+        }
+        refresh();
+      }, 350); // let the tick be seen before the card moves
     } catch (error) {
       toast(String(error));
       refresh();
@@ -216,8 +305,18 @@ function showScreen(name) {
   $$(".screen").forEach((s) => s.classList.toggle("active", s.id === `screen-${name}`));
   $$("[data-screen]").forEach((b) =>
     b.dataset.screen === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  moveIndicator();
   centerSelectedDate();
+  if (name === "settings" && state.view) renderSounds();
 }
+
+function moveIndicator() {
+  const button = $('.nav [aria-current="page"]');
+  const indicator = $(".indicator");
+  indicator.style.width = `${button.offsetWidth}px`;
+  indicator.style.transform = `translateX(${button.offsetLeft}px)`;
+}
+new ResizeObserver(moveIndicator).observe($(".nav"));
 
 // ---------- Overlays ----------
 // Each open overlay adds a history entry, so Android's Back button closes it.
@@ -264,7 +363,7 @@ function confirmAction(title, text, okLabel) {
 const form = $("#form");
 let editing = null;
 
-function openSheet(task = null) {
+function openSheet(task = null, source = $("#add")) {
   editing = task;
   form.reset();
   $("#form-error").textContent = "";
@@ -278,9 +377,173 @@ function openSheet(task = null) {
   form.elements.dueTime.value = task?.dueTime ?? "";
   form.elements.priority.value = task?.priority ?? "medium";
 
-  openLayer($("#sheet"));
-  $(".sheet").scrollTop = 0;
+  const overlay = $("#sheet");
+  const sheet = $(".sheet");
+  sheet.style.cssText = "";
+  openLayer(overlay, () => closeSheetInto(task, source));
+  sheet.scrollTop = 0;
+  if (calm.matches) return;
+
+  // Grow the sheet out of the + button or the tapped card.
+  sheet.style.cssText = "transition: none; transform: none; opacity: 0";
+  morph(source, sheet)?.then(() => {
+    if (!overlay.classList.contains("open")) return;
+    sheet.style.opacity = "";
+    animate(sheet, [{ opacity: 0.4 }, { opacity: 1 }], { duration: 160 });
+  });
 }
+
+// Shrink back into where it came from. Falls back to sliding down.
+function closeSheetInto(task, source) {
+  const sheet = $(".sheet");
+  const target = task ? $(`.screen.active .card[data-id="${task.id}"]`) : source;
+  if (!target || calm.matches) {
+    sheet.style.cssText = "";
+    return;
+  }
+  sheet.style.cssText = "transition: none; transform: none";
+  morph(sheet, target, true);
+  sheet.style.opacity = "0";
+}
+
+// ---------- Calendar ----------
+const calendar = $("#calendar");
+let shownMonth = fromISO(state.today);
+
+function renderCalendar() {
+  if (!state.view) return;
+  const year = shownMonth.getFullYear();
+  const month = shownMonth.getMonth();
+  $("#cal-title").textContent = format(shownMonth, { month: "long", year: "numeric" });
+
+  const cells = Array.from({ length: new Date(year, month, 1).getDay() }, () => el("span"));
+  const last = new Date(year, month + 1, 0).getDate();
+  for (let d = 1; d <= last; d++) {
+    const date = new Date(year, month, d);
+    const iso = toISO(date);
+    const day = el("button", { type: "button", className: "day" }, el("span", { textContent: d }), el("i"));
+    day.dataset.date = iso;
+    day.classList.toggle("today", iso === state.today);
+    day.classList.toggle("busy", state.view.busyDates.includes(iso));
+    day.setAttribute("aria-pressed", iso === state.selected);
+    day.setAttribute("aria-label", format(date, { weekday: "long", day: "numeric", month: "long" }));
+    cells.push(day);
+  }
+  $("#cal-grid").replaceChildren(...cells);
+}
+
+function changeMonth(step) {
+  shownMonth = new Date(shownMonth.getFullYear(), shownMonth.getMonth() + step, 1);
+  renderCalendar();
+  animate($("#cal-grid"), [{ opacity: 0, transform: `translateX(${step * 40}px)` }, { opacity: 1, transform: "none" }]);
+}
+
+function showMonthOfSelection() {
+  shownMonth = fromISO(state.selected);
+  renderCalendar();
+}
+
+function openCalendar() {
+  openLayer(calendar);
+}
+
+$("#open-calendar").addEventListener("click", () => {
+  showMonthOfSelection();
+  openCalendar();
+});
+$("#cal-prev").addEventListener("click", () => changeMonth(-1));
+$("#cal-next").addEventListener("click", () => changeMonth(1));
+$("#cal-grid").addEventListener("click", (event) => {
+  const day = event.target.closest(".day");
+  if (!day) return;
+  state.selected = day.dataset.date;
+  closeLayers();
+  refresh();
+});
+
+// Pull down on Home: the calendar follows the finger.
+const home = $("#screen-home");
+const panel = $(".calendar");
+const scrim = calendar.querySelector(".scrim");
+let pull = null;
+
+function followFinger(progress) {
+  panel.style.transition = scrim.style.transition = "none";
+  panel.style.transform = `translateY(${(progress - 1) * (panel.offsetHeight + 40)}px)`;
+  scrim.style.opacity = progress;
+}
+const letGo = () => (panel.style.cssText = scrim.style.cssText = "");
+
+home.addEventListener("touchstart", (event) => {
+  const { clientX: x, clientY: y } = event.touches[0];
+  const belowGreeting = y >= $("#dates").getBoundingClientRect().top - 8;
+  pull = event.touches.length === 1 && home.scrollTop <= 0 && belowGreeting && layers.length === 0
+    ? { x, y, dragging: false, progress: 0 }
+    : null;
+}, { passive: true });
+
+home.addEventListener("touchmove", (event) => {
+  if (!pull) return;
+  const dx = event.touches[0].clientX - pull.x;
+  const dy = event.touches[0].clientY - pull.y;
+  if (!pull.dragging) {
+    if (dy <= 0 || Math.abs(dx) > dy) {
+      if (Math.abs(dx) > 10 || dy < -10) pull = null; // a sideways swipe or a scroll
+      return;
+    }
+    event.preventDefault();
+    if (dy < 12) return;
+    pull.dragging = true;
+    showMonthOfSelection();
+    calendar.hidden = false;
+  }
+  event.preventDefault();
+  pull.progress = Math.max(0, Math.min(1, dy / 260));
+  followFinger(pull.progress);
+}, { passive: false });
+
+function endPull(cancelled) {
+  if (pull?.dragging) {
+    const open = !cancelled && pull.progress > 0.35;
+    panel.offsetHeight; // start the transition from where the finger left it
+    letGo();
+    if (open) openCalendar();
+    else setTimeout(() => { if (!calendar.classList.contains("open")) calendar.hidden = true; }, 400);
+  }
+  pull = null;
+}
+home.addEventListener("touchend", () => endPull(false));
+home.addEventListener("touchcancel", () => endPull(true));
+
+// Inside the calendar: swipe up to close, sideways to change month.
+let swipe = null;
+calendar.addEventListener("touchstart", (event) => (swipe = event.touches[0]), { passive: true });
+calendar.addEventListener("touchend", (event) => {
+  if (!swipe) return;
+  const dx = event.changedTouches[0].clientX - swipe.clientX;
+  const dy = event.changedTouches[0].clientY - swipe.clientY;
+  swipe = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) changeMonth(dx < 0 ? 1 : -1);
+  else if (dy < -60 && panel.scrollHeight <= panel.clientHeight) closeLayers();
+});
+
+// ---------- Sound settings ----------
+for (const card of $$(".sound")) {
+  const { priority } = card.dataset;
+  card.querySelector(".play").addEventListener("click", () => play(state.view.sounds[priority]));
+  card.querySelectorAll("[data-sound]").forEach((button) =>
+    button.addEventListener("click", () => {
+      const key = button.dataset.sound;
+      if (key === "custom") {
+        if (window.AndroidShell) window.AndroidShell.pickSound(priority);
+        else toast("Choosing a file works on the phone.");
+        return;
+      }
+      play({ key });
+      chooseSound(priority, { key, name: "", uri: "" });
+    }));
+}
+$("#allow").addEventListener("click", () => window.AndroidShell.requestNotifications());
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();

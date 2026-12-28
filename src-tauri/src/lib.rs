@@ -3,7 +3,7 @@
 mod store;
 
 use std::sync::{Mutex, MutexGuard};
-use store::{Query, Store, Task, TaskInput, Theme, View};
+use store::{Plan, Priority, Query, Sound, Store, Task, TaskInput, Theme, View};
 use tauri::{AppHandle, Manager, State};
 
 type Db = Mutex<Store>;
@@ -43,6 +43,16 @@ fn set_theme(db: State<'_, Db>, theme: Theme) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_plan(db: State<'_, Db>) -> Result<Plan, String> {
+    Ok(lock(&db)?.plan())
+}
+
+#[tauri::command]
+fn set_sound(db: State<'_, Db>, priority: Priority, sound: Sound) -> Result<(), String> {
+    lock(&db)?.set_sound(priority, sound)
+}
+
+#[tauri::command]
 fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
@@ -63,6 +73,8 @@ pub fn run() {
             delete_task,
             clear_completed,
             set_theme,
+            get_plan,
+            set_sound,
             app_version
         ])
         .run(tauri::generate_context!())

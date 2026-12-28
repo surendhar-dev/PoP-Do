@@ -1,7 +1,16 @@
 package com.example.popdo
 
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -10,13 +19,18 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 
 /**
  * Draws the app edge to edge, tells the web page how big the system bars are,
- * keeps the form above the keyboard, and matches the bar icons to the theme.
+ * keeps the form above the keyboard, matches the bar icons to the theme, and
+ * connects the settings screen to Android's notifications and file picker.
  */
 class MainActivity : TauriActivity() {
   @Volatile private var insetsJson = """{"top":0,"right":0,"bottom":0,"left":0}"""
+
+  private var page: WebView? = null
+  private var player: MediaPlayer? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -24,6 +38,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onWebViewCreate(webView: WebView) {
+    page = webView
     // The page only ever loads files bundled in the app.
     webView.addJavascriptInterface(Shell(), "AndroidShell")
 
@@ -50,9 +65,109 @@ class MainActivity : TauriActivity() {
     ViewCompat.requestApplyInsets(content)
   }
 
+  override fun onResume() {
+    super.onResume()
+    // The user may be coming back from Android's notification settings.
+    callPage("window.onPermissionChanged && window.onPermissionChanged()")
+  }
+
+  override fun onDestroy() {
+    player?.release()
+    player = null
+    super.onDestroy()
+  }
+
+  private fun callPage(script: String) {
+    runOnUiThread { page?.evaluateJavascript(script, null) }
+  }
+
+  private fun notificationsAllowed() =
+    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+
+  /** Shows Android's permission prompt, once, if it is needed. */
+  private fun askPermission(): Boolean {
+    if (Build.VERSION.SDK_INT < 33) return false
+    val permission = "android.permission.POST_NOTIFICATIONS"
+    if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return false
+    val prefs = Reminders.prefs(this)
+    if (prefs.getBoolean("asked", false) && !shouldShowRequestPermissionRationale(permission)) return false
+    prefs.edit().putBoolean("asked", true).apply()
+    requestPermissions(arrayOf(permission)) {
+      callPage("window.onPermissionChanged && window.onPermissionChanged()")
+    }
+    return true
+  }
+
+  private fun chooseSound(priority: String) {
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+      .addCategory(Intent.CATEGORY_OPENABLE)
+      .setType("audio/mpeg")
+    launchActivityForResult(intent) { result ->
+      val source = result?.data?.data
+      if (result?.resultCode == Activity.RESULT_OK && source != null) {
+        // Copy off the main thread so the screen doesn't freeze.
+        Thread {
+          try {
+            val (name, uri) = SoundFiles.keep(applicationContext, source)
+            val args = listOf(priority, name, uri).joinToString(",") { JSONObject.quote(it) }
+            callPage("window.onSoundPicked($args)")
+          } catch (e: Exception) {
+            val message = JSONObject.quote(e.message ?: "Couldn't use that file.")
+            callPage("window.onSoundError($message)")
+          }
+        }.start()
+      }
+    }
+  }
+
   inner class Shell {
     @JavascriptInterface
     fun insets(): String = insetsJson
+
+    @JavascriptInterface
+    fun syncReminders(plan: String) {
+      Reminders.sync(applicationContext, plan)
+      SoundFiles.removeUnused(applicationContext, plan)
+      if (JSONObject(plan).getJSONArray("reminders").length() > 0) runOnUiThread { askPermission() }
+    }
+
+    @JavascriptInterface
+    fun notificationsAllowed(): Boolean = this@MainActivity.notificationsAllowed()
+
+    @JavascriptInterface
+    fun requestNotifications() = runOnUiThread {
+      if (!askPermission()) {
+        // Already refused (or switched off): only Android's settings can turn it on.
+        val intent = if (Build.VERSION.SDK_INT >= 26) {
+          Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        } else {
+          Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
+        }
+        startActivity(intent)
+      }
+    }
+
+    @JavascriptInterface
+    fun pickSound(priority: String) = runOnUiThread { chooseSound(priority) }
+
+    @JavascriptInterface
+    fun previewSound(key: String, uri: String) = runOnUiThread {
+      player?.release()
+      player = try {
+        MediaPlayer().apply {
+          setAudioAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+          )
+          setDataSource(applicationContext, Reminders.soundUri(applicationContext, key, uri))
+          prepare()
+          start()
+        }
+      } catch (e: Exception) {
+        callPage("window.onSoundError(\"That sound can't be played.\")")
+        null
+      }
+    }
 
     @JavascriptInterface
     fun setDark(dark: Boolean) = runOnUiThread {

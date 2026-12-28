@@ -31,6 +31,61 @@ pub enum Theme {
     Dark,
 }
 
+/// The reminder sound for one priority.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sound {
+    /// "soft", "bright", "urgent" (built in) or "custom" (the user's MP3).
+    pub key: String,
+    /// File name of a custom sound.
+    #[serde(default)]
+    pub name: String,
+    /// Where Android keeps the app's copy of a custom sound.
+    #[serde(default)]
+    pub uri: String,
+}
+
+impl Sound {
+    fn built_in(key: &str) -> Self {
+        Self { key: key.into(), name: String::new(), uri: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Sounds {
+    pub low: Sound,
+    pub medium: Sound,
+    pub high: Sound,
+}
+
+impl Default for Sounds {
+    fn default() -> Self {
+        Self {
+            low: Sound::built_in("soft"),
+            medium: Sound::built_in("bright"),
+            high: Sound::built_in("urgent"),
+        }
+    }
+}
+
+/// Tasks without a time are reminded at this time on their due date.
+const DEFAULT_REMINDER_TIME: &str = "09:00";
+
+#[derive(Debug, Serialize)]
+pub struct Reminder {
+    pub id: u64,
+    pub title: String,
+    pub date: String,
+    pub time: String,
+    pub priority: Priority,
+}
+
+/// Everything Android needs to schedule notifications.
+#[derive(Debug, Serialize)]
+pub struct Plan {
+    pub sounds: Sounds,
+    pub reminders: Vec<Reminder>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -71,6 +126,7 @@ pub struct TaskInput {
 pub struct Data {
     pub next_id: u64,
     pub theme: Theme,
+    pub sounds: Sounds,
     pub tasks: Vec<Task>,
 }
 
@@ -89,6 +145,7 @@ pub struct Query {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub theme: Theme,
+    pub sounds: Sounds,
     /// Tasks due on the selected day: open ones first, then by time.
     pub day: Vec<Task>,
     /// Tasks for the current Active/Done tab, filtered by the search text.
@@ -154,6 +211,7 @@ impl Store {
         let done_count = self.data.tasks.iter().filter(|t| t.done).count();
         View {
             theme: self.data.theme,
+            sounds: self.data.sounds.clone(),
             day,
             list,
             active_count: self.data.tasks.len() - done_count,
@@ -166,6 +224,47 @@ impl Store {
                 .map(|t| t.due_date.clone())
                 .collect(),
         }
+    }
+
+    /// One reminder per unfinished task. Android skips the ones already past.
+    pub fn plan(&self) -> Plan {
+        Plan {
+            sounds: self.data.sounds.clone(),
+            reminders: self
+                .data
+                .tasks
+                .iter()
+                .filter(|t| !t.done)
+                .map(|t| Reminder {
+                    id: t.id,
+                    title: t.title.clone(),
+                    date: t.due_date.clone(),
+                    time: if t.due_time.is_empty() {
+                        DEFAULT_REMINDER_TIME.into()
+                    } else {
+                        t.due_time.clone()
+                    },
+                    priority: t.priority,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn set_sound(&mut self, priority: Priority, sound: Sound) -> Result<(), String> {
+        match sound.key.as_str() {
+            "soft" | "bright" | "urgent" => {}
+            "custom" if !sound.uri.is_empty() => {}
+            _ => return Err("Choose a sound.".into()),
+        }
+        self.change(|data| {
+            let slot = match priority {
+                Priority::Low => &mut data.sounds.low,
+                Priority::Medium => &mut data.sounds.medium,
+                Priority::High => &mut data.sounds.high,
+            };
+            *slot = sound;
+            Ok(())
+        })
     }
 
     /// Creates a task (no id) or updates an existing one.
@@ -421,6 +520,40 @@ mod tests {
 
         assert_eq!(store.clear_completed().unwrap(), 1);
         assert_eq!(store.view(&on("2026-12-27")).day.len(), 2);
+    }
+
+    #[test]
+    fn reminders_skip_done_tasks_and_default_to_nine() {
+        let mut store = Store::open(temp_path("remind")).unwrap();
+        store.save_task(input("Untimed", "2026-12-28", "")).unwrap();
+        let done = store.save_task(input("Done", "2026-12-28", "10:00")).unwrap();
+        store.set_done(done.id, true).unwrap();
+
+        let plan = store.plan();
+        assert_eq!(plan.reminders.len(), 1);
+        assert_eq!(plan.reminders[0].time, "09:00");
+    }
+
+    #[test]
+    fn sounds_are_saved_and_checked() {
+        let path = temp_path("sounds");
+        let mut store = Store::open(path.clone()).unwrap();
+        assert_eq!(store.plan().sounds.high.key, "urgent");
+        assert!(store.set_sound(Priority::Low, Sound::built_in("custom")).is_err());
+        assert!(store.set_sound(Priority::Low, Sound::built_in("nope")).is_err());
+        store.set_sound(Priority::Low, Sound::built_in("urgent")).unwrap();
+        assert_eq!(Store::open(path).unwrap().plan().sounds.low.key, "urgent");
+    }
+
+    #[test]
+    fn data_from_version_1_still_loads() {
+        let path = temp_path("v1");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, br#"{"nextId":1,"theme":"dark","tasks":[{"id":1,"title":"Old","dueDate":"2026-12-27"}]}"#).unwrap();
+
+        let store = Store::open(path).unwrap();
+        assert_eq!(store.plan().reminders.len(), 1);
+        assert_eq!(store.plan().sounds.medium.key, "bright");
     }
 
     #[test]

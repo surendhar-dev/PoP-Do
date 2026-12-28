@@ -14,6 +14,7 @@
       <p class="eyebrow" id="today-label"></p>
       <h1 id="greeting">Hello</h1>
       <div class="dates" id="dates" role="group" aria-label="Choose a day"></div>
+      <button type="button" class="grab" id="open-calendar" aria-label="Open calendar"></button>
       <h2 id="day-heading">Today</h2>
       <ul class="cards" id="day-list"></ul>
     </section>
@@ -37,6 +38,49 @@
         <span><strong>Dark mode</strong><small>Easy on the eyes</small></span>
         <input class="switch" type="checkbox" role="switch" id="dark-switch">
       </label>
+      <h2>Notification sounds</h2>
+      <p class="hint">Reminders ring at the due time, or at 9 AM if a task has no time.</p>
+      <button type="button" class="panel c3" id="allow" hidden>
+        <span><strong>Turn on notifications</strong><small>Reminders can't appear without them</small></span>
+        <span aria-hidden="true">→</span>
+      </button>
+      <div class="sound c0" data-priority="low">
+        <div class="sound-head">
+          <span><strong>Low priority</strong><small></small></span>
+          <button type="button" class="play" aria-label="Play the low priority sound">▶</button>
+        </div>
+        <div class="choices" role="group" aria-label="Low priority sound">
+          <button type="button" data-sound="soft">Soft</button>
+          <button type="button" data-sound="bright">Bright</button>
+          <button type="button" data-sound="urgent">Urgent</button>
+          <button type="button" data-sound="custom">Custom</button>
+        </div>
+      </div>
+      <div class="sound c1" data-priority="medium">
+        <div class="sound-head">
+          <span><strong>Medium priority</strong><small></small></span>
+          <button type="button" class="play" aria-label="Play the medium priority sound">▶</button>
+        </div>
+        <div class="choices" role="group" aria-label="Medium priority sound">
+          <button type="button" data-sound="soft">Soft</button>
+          <button type="button" data-sound="bright">Bright</button>
+          <button type="button" data-sound="urgent">Urgent</button>
+          <button type="button" data-sound="custom">Custom</button>
+        </div>
+      </div>
+      <div class="sound red" data-priority="high">
+        <div class="sound-head">
+          <span><strong>High priority</strong><small></small></span>
+          <button type="button" class="play" aria-label="Play the high priority sound">▶</button>
+        </div>
+        <div class="choices" role="group" aria-label="High priority sound">
+          <button type="button" data-sound="soft">Soft</button>
+          <button type="button" data-sound="bright">Bright</button>
+          <button type="button" data-sound="urgent">Urgent</button>
+          <button type="button" data-sound="custom">Custom</button>
+        </div>
+      </div>
+      <h2 class="gap">More</h2>
       <button type="button" class="panel c1" id="clear-done">
         <span><strong>Clear completed tasks</strong><small id="clear-hint">Nothing to clear</small></span>
         <span aria-hidden="true">→</span>
@@ -49,6 +93,7 @@
   </main>
 
   <nav class="nav" aria-label="Main">
+    <i class="indicator" aria-hidden="true"></i>
     <button type="button" data-screen="home" aria-current="page">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>
       <span>Home</span>
@@ -98,6 +143,21 @@
         <button type="submit" class="primary" id="save">Save task</button>
         <button type="button" class="danger" id="delete" hidden>Delete task</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Pull-down calendar -->
+  <div class="overlay" id="calendar" hidden>
+    <div class="scrim" data-close></div>
+    <div class="calendar" role="dialog" aria-modal="true" aria-labelledby="cal-title">
+      <header>
+        <button type="button" class="round" id="cal-prev" aria-label="Previous month">‹</button>
+        <h2 id="cal-title"></h2>
+        <button type="button" class="round" id="cal-next" aria-label="Next month">›</button>
+      </header>
+      <div class="week" aria-hidden="true"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div>
+      <div class="month" id="cal-grid"></div>
+      <button type="button" class="grab" data-close aria-label="Close calendar"></button>
     </div>
   </div>
 

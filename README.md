@@ -12,9 +12,14 @@ popdo/
 ├── package-lock.json
 ├── app-icon.png / app-icon.svg  original launcher icon
 ├── README.md
+├── SIGNING.md                   one-time key setup for release builds
 ├── .gitignore
 ├── .github/workflows/android.yml  build the APK on GitHub
-├── android/MainActivity.kt      status/navigation bars, keyboard, bar icon colour
+├── android/
+│   ├── MainActivity.kt          system bars, keyboard, file picker, permission
+│   ├── Reminders.kt             alarms and notifications
+│   ├── SoundFiles.kt            keeps the app's copy of a custom MP3
+│   └── res/                     3 built-in sounds, notification icon, file paths
 ├── scripts/setup-android.mjs    applies the Android tweaks after `android init`
 ├── src/                         the interface
 │   ├── index.html               Home, Tasks, Settings, task sheet, confirm dialog
@@ -37,15 +42,12 @@ popdo/
 
 ## Build the APK
 
-### Option A: on GitHub (nothing to install)
-1. Create a GitHub repository and upload the contents of this folder, including the hidden `.github` folder.
+### Option A: on GitHub (nothing to install for the build)
+1. Set up your signing key once: **[SIGNING.md](SIGNING.md)**.
 2. Open **Actions → Build APK → Run workflow**.
-3. When it finishes, download **popdo-apk**, unzip it and open the APK on your phone.
-   Android will ask you to allow installs from that source.
+3. Download **popdo-apk**, unzip it and open the APK on your phone.
 
-This makes a debug APK: fine for your own phone, larger than a release build, and not for the Play Store.
-Each run may sign with a different debug key, so you might have to uninstall the old copy
-first, **which deletes your tasks**. Use a release key (below) for an app you'll keep.
+This makes a signed release APK for 64-bit ARM phones.
 
 ### Option B: on your computer
 
@@ -120,10 +122,13 @@ Without `keystore.properties`, the release APK is unsigned and Android won't ins
 Both need the desktop prerequisites from the link above.
 
 ## How it behaves
+- Reminders ring at the due time (9 AM if none), with a sound per priority chosen in Settings.
+  A custom MP3 is copied to the phone's `Notifications/Popdo` folder (Android 10 and newer).
+  Silent mode and notification volume apply, and some battery savers delay reminders.
+- Pull down on Home (below the greeting) to open the calendar.
 - Data is one JSON file in the app's private storage. Uninstalling or "Clear storage" removes it.
   If the file is ever damaged it is renamed to `tasks.corrupt.json`, not deleted.
 - Tap a card to edit or delete it. Tap the circle to mark it done.
 - The date strip runs from 7 days back to 30 ahead, and stretches to reach a date you save.
   Overdue tasks are tagged on the Tasks screen.
 - Back closes the task sheet or dialog.
-- There are no reminders or notifications.
