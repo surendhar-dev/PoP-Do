@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release builds drop unused resources. These must always stay. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/popdo_*,@drawable/ic_stat_popdo" />

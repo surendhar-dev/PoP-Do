@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
@@ -81,6 +82,8 @@ class MainActivity : TauriActivity() {
     runOnUiThread { page?.evaluateJavascript(script, null) }
   }
 
+  private fun audio() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
   private fun notificationsAllowed() =
     (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
 
@@ -134,6 +137,15 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun notificationsAllowed(): Boolean = this@MainActivity.notificationsAllowed()
 
+    /** Why a reminder might be silent: "vibrate", "silent", "muted" or "ok". */
+    @JavascriptInterface
+    fun ringerState(): String = when {
+      audio().ringerMode == AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+      audio().ringerMode == AudioManager.RINGER_MODE_SILENT -> "silent"
+      audio().getStreamVolume(AudioManager.STREAM_NOTIFICATION) == 0 -> "muted"
+      else -> "ok"
+    }
+
     @JavascriptInterface
     fun requestNotifications() = runOnUiThread {
       if (!askPermission()) {
@@ -154,10 +166,14 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun previewSound(key: String, uri: String) = runOnUiThread {
       player?.release()
+      // Previews use media volume, so they are heard even on vibrate.
+      if (audio().getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+        callPage("window.onSoundError(\"Turn up your media volume to hear it.\")")
+      }
       player = try {
         MediaPlayer().apply {
           setAudioAttributes(
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
           )
           setDataSource(applicationContext, Reminders.soundUri(applicationContext, key, uri))
           prepare()

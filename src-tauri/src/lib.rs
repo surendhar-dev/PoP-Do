@@ -53,6 +53,11 @@ fn set_sound(db: State<'_, Db>, priority: Priority, sound: Sound) -> Result<(), 
 }
 
 #[tauri::command]
+fn set_ring_on_silent(db: State<'_, Db>, enabled: bool) -> Result<(), String> {
+    lock(&db)?.set_ring_on_silent(enabled)
+}
+
+#[tauri::command]
 fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
@@ -75,6 +80,7 @@ pub fn run() {
             set_theme,
             get_plan,
             set_sound,
+            set_ring_on_silent,
             app_version
         ])
         .run(tauri::generate_context!())

@@ -310,7 +310,23 @@ fieldset { border: 0; }
 .choices button[aria-pressed="true"] { background: #000; color: #fff; }
 .play:active, .choices button:active { transform: scale(.93); }
 
+.notice { border-radius: var(--radius); background: var(--yellow); color: #000; font-weight: 600; padding: 14px 20px; margin-bottom: 12px; }
+
 /* ---------- Calendar ---------- */
+/* Soft blur behind the clock and battery while the calendar slides past. It
+   fades out downwards, and clears once the calendar has landed. */
+.veil {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 1;
+  height: calc(var(--safe-top) + 44px);
+  pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--bg) 60%, transparent), transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(#000 35%, transparent);
+  mask-image: linear-gradient(#000 35%, transparent);
+  transition: opacity .2s;
+}
+.overlay.open .veil { opacity: 0; transition: opacity .25s .3s; }
 .grab { display: block; width: 100%; height: 48px; position: relative; }
 .grab::after { content: ""; position: absolute; top: 21px; left: 50%; width: 44px; height: 6px; margin-left: -22px; border-radius: 9px; background: var(--muted); opacity: .6; }
 #calendar { justify-content: flex-start; }
@@ -326,6 +342,7 @@ fieldset { border: 0; }
   color: #000;
   transform: translateY(calc(-100% - var(--safe-top) - 20px));
   transition: transform .4s var(--ease);
+  will-change: transform;
 }
 .overlay.open .calendar { transform: none; }
 .calendar header { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 6px; }
@@ -341,8 +358,7 @@ fieldset { border: 0; }
 .day:active { transform: scale(.9); }
 .calendar .grab::after { background: #000; }
 
-/* ---------- Morph and ticks ---------- */
-.morph { position: fixed; z-index: 11; pointer-events: none; }
+/* ---------- Ticks ---------- */
 .check.pop span { animation: pop .4s var(--ease); }
 @keyframes pop { 40% { transform: scale(1.35) rotate(-12deg); } }
 

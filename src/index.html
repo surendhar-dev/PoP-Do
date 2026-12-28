@@ -44,6 +44,11 @@
         <span><strong>Turn on notifications</strong><small>Reminders can't appear without them</small></span>
         <span aria-hidden="true">→</span>
       </button>
+      <p class="notice" id="ringer" role="status" hidden></p>
+      <label class="panel c5" for="loud-switch">
+        <span><strong>Ring on vibrate</strong><small>Reminders use alarm volume</small></span>
+        <input class="switch" type="checkbox" role="switch" id="loud-switch">
+      </label>
       <div class="sound c0" data-priority="low">
         <div class="sound-head">
           <span><strong>Low priority</strong><small></small></span>
@@ -149,6 +154,7 @@
   <!-- Pull-down calendar -->
   <div class="overlay" id="calendar" hidden>
     <div class="scrim" data-close></div>
+    <div class="veil" aria-hidden="true"></div>
     <div class="calendar" role="dialog" aria-modal="true" aria-labelledby="cal-title">
       <header>
         <button type="button" class="round" id="cal-prev" aria-label="Previous month">‹</button>

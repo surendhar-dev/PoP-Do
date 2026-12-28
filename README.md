@@ -124,7 +124,8 @@ Both need the desktop prerequisites from the link above.
 ## How it behaves
 - Reminders ring at the due time (9 AM if none), with a sound per priority chosen in Settings.
   A custom MP3 is copied to the phone's `Notifications/Popdo` folder (Android 10 and newer).
-  Silent mode and notification volume apply, and some battery savers delay reminders.
+  Vibrate, silent and notification volume apply unless "Ring on vibrate" is on (it uses alarm
+  volume). Previews use media volume. Some battery savers delay reminders.
 - Pull down on Home (below the greeting) to open the calendar.
 - Data is one JSON file in the app's private storage. Uninstalling or "Clear storage" removes it.
   If the file is ever damaged it is renamed to `tasks.corrupt.json`, not deleted.

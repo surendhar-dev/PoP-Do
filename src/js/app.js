@@ -77,25 +77,6 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const animate = (node, frames, options) =>
   calm.matches ? null : node.animate(frames, { duration: 320, easing: "cubic-bezier(.22,1,.36,1)", ...options });
 
-const box = (rect) => ({ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-
-// A plain coloured shape that travels between two elements' positions.
-let ghost = null;
-function morph(from, to, fadeOut = false) {
-  ghost?.remove();
-  const shape = (node) => {
-    const style = getComputedStyle(node);
-    return { ...box(node.getBoundingClientRect()), backgroundColor: style.backgroundColor, borderRadius: style.borderRadius };
-  };
-  const first = shape(from);
-  const last = shape(to);
-  const node = el("div", { className: "morph" });
-  const motion = animate(node, [{ ...first, opacity: 1 }, { ...last, opacity: fadeOut ? 0 : 1 }], { fill: "forwards" });
-  if (!motion) return null;
-  document.body.append((ghost = node));
-  return motion.finished.catch(() => {}).then(() => node.remove());
-}
-
 // ---------- Reminders (Android does the alarms; Rust decides what they are) ----------
 let sentPlan = "";
 async function syncReminders() {
@@ -114,7 +95,17 @@ function renderSounds() {
     panel.querySelector("small").textContent = sound.key === "custom" ? sound.name || "Your MP3" : SOUND_NAMES[sound.key];
     panel.querySelectorAll("[data-sound]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.sound === sound.key));
   }
+  const loud = state.view.sounds.ring_on_silent;
+  $("#loud-switch").checked = loud;
   $("#allow").hidden = !window.AndroidShell || window.AndroidShell.notificationsAllowed();
+
+  const ringer = window.AndroidShell?.ringerState() ?? "ok";
+  $("#ringer").hidden = loud || ringer === "ok";
+  $("#ringer").textContent = {
+    vibrate: "Your phone is on vibrate, so reminders will be silent.",
+    silent: "Your phone is on silent, so reminders will be silent.",
+    muted: "Notification volume is off, so reminders will be silent.",
+  }[ringer] ?? "";
 }
 
 async function chooseSound(priority, sound) {
@@ -379,31 +370,62 @@ function openSheet(task = null, source = $("#add")) {
 
   const overlay = $("#sheet");
   const sheet = $(".sheet");
-  sheet.style.cssText = "";
+  stopSheetMotion(sheet);
   openLayer(overlay, () => closeSheetInto(task, source));
   sheet.scrollTop = 0;
   if (calm.matches) return;
 
-  // Grow the sheet out of the + button or the tapped card.
-  sheet.style.cssText = "transition: none; transform: none; opacity: 0";
-  morph(source, sheet)?.then(() => {
-    if (!overlay.classList.contains("open")) return;
-    sheet.style.opacity = "";
-    animate(sheet, [{ opacity: 0.4 }, { opacity: 1 }], { duration: 160 });
-  });
+  // The sheet itself grows out of the + button or card. It stays solid the whole
+  // way, and only the form fades in, so nothing behind it can flash through.
+  sheet.style.cssText = "transition: none; transform: none";
+  sheet.animate([clipTo(source, sheet), fullSheet(sheet)], { duration: 360, easing: EASE });
+  for (const part of sheet.children) {
+    part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 40, fill: "backwards" });
+  }
 }
+
+const EASE = "cubic-bezier(.22,1,.36,1)";
+
+function stopSheetMotion(sheet) {
+  sheet.getAnimations({ subtree: true }).forEach((motion) => motion.cancel());
+  sheet.style.cssText = "";
+}
+
+// The part of the sheet that lies over `node`, as a clip shape in its colour.
+function clipTo(node, sheet) {
+  const from = node.getBoundingClientRect();
+  const to = sheet.getBoundingClientRect();
+  const within = (value, max) => Math.max(0, Math.min(value, max));
+  const top = within(from.top - to.top, to.height - 52);
+  const left = within(from.left - to.left, to.width - 52);
+  const bottom = within(to.bottom - from.bottom, to.height - top - 52);
+  const right = within(to.right - from.right, to.width - left - 52);
+  const style = getComputedStyle(node);
+  return {
+    clipPath: `inset(${top}px ${right}px ${bottom}px ${left}px round ${style.borderTopLeftRadius})`,
+    backgroundColor: style.backgroundColor,
+  };
+}
+
+const fullSheet = (sheet) => ({
+  clipPath: "inset(0px 0px 0px 0px round 32px 32px 0px 0px)",
+  backgroundColor: getComputedStyle(sheet).backgroundColor,
+});
 
 // Shrink back into where it came from. Falls back to sliding down.
 function closeSheetInto(task, source) {
   const sheet = $(".sheet");
   const target = task ? $(`.screen.active .card[data-id="${task.id}"]`) : source;
-  if (!target || calm.matches) {
-    sheet.style.cssText = "";
-    return;
-  }
+  stopSheetMotion(sheet);
+  if (!target || calm.matches) return;
   sheet.style.cssText = "transition: none; transform: none";
-  morph(sheet, target, true);
-  sheet.style.opacity = "0";
+  for (const part of sheet.children) {
+    part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, fill: "forwards" });
+  }
+  sheet.animate(
+    [{ ...fullSheet(sheet), opacity: 1 }, { opacity: 1, offset: 0.65 }, { ...clipTo(target, sheet), opacity: 0 }],
+    { duration: 320, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" },
+  );
 }
 
 // ---------- Calendar ----------
@@ -465,14 +487,16 @@ $("#cal-grid").addEventListener("click", (event) => {
 const home = $("#screen-home");
 const panel = $(".calendar");
 const scrim = calendar.querySelector(".scrim");
+const veil = calendar.querySelector(".veil");
 let pull = null;
 
 function followFinger(progress) {
-  panel.style.transition = scrim.style.transition = "none";
-  panel.style.transform = `translateY(${(progress - 1) * (panel.offsetHeight + 40)}px)`;
+  panel.style.transition = scrim.style.transition = veil.style.transition = "none";
+  panel.style.transform = `translateY(${(progress - 1) * pull.height}px)`;
   scrim.style.opacity = progress;
+  veil.style.opacity = Math.min(1, progress * 4);
 }
-const letGo = () => (panel.style.cssText = scrim.style.cssText = "");
+const letGo = () => (panel.style.cssText = scrim.style.cssText = veil.style.cssText = "");
 
 home.addEventListener("touchstart", (event) => {
   const { clientX: x, clientY: y } = event.touches[0];
@@ -496,6 +520,7 @@ home.addEventListener("touchmove", (event) => {
     pull.dragging = true;
     showMonthOfSelection();
     calendar.hidden = false;
+    pull.height = panel.offsetHeight + 40;
   }
   event.preventDefault();
   pull.progress = Math.max(0, Math.min(1, dy / 260));
@@ -544,6 +569,14 @@ for (const card of $$(".sound")) {
     }));
 }
 $("#allow").addEventListener("click", () => window.AndroidShell.requestNotifications());
+$("#loud-switch").addEventListener("change", async (event) => {
+  try {
+    await invoke("set_ring_on_silent", { enabled: event.target.checked });
+  } catch (error) {
+    toast(String(error));
+  }
+  await refresh();
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();

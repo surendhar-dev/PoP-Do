@@ -107,7 +107,9 @@ object Reminders {
     val builder = if (Build.VERSION.SDK_INT >= 26) {
       // A channel's sound can't be changed later, so each sound gets its own.
       val prefix = "popdo_${priority}_"
-      val channelId = prefix + sound.toString().hashCode()
+      val loud = json.getJSONObject("sounds").optBoolean("ring_on_silent")
+      val usage = if (loud) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION
+      val channelId = prefix + (if (loud) "loud_" else "") + sound.toString().hashCode()
       manager.notificationChannels
         .filter { it.id.startsWith(prefix) && it.id != channelId }
         .forEach { manager.deleteNotificationChannel(it.id) }
@@ -119,7 +121,7 @@ object Reminders {
       val channel = NotificationChannel(channelId, "$name priority reminders", importance)
       channel.setSound(
         sound,
-        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build(),
+        AudioAttributes.Builder().setUsage(usage).build(),
       )
       manager.createNotificationChannel(channel)
       Notification.Builder(context, channelId)

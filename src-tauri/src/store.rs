@@ -55,6 +55,9 @@ pub struct Sounds {
     pub low: Sound,
     pub medium: Sound,
     pub high: Sound,
+    /// Play reminders at alarm volume, so vibrate or silent mode doesn't mute them.
+    #[serde(default)]
+    pub ring_on_silent: bool,
 }
 
 impl Default for Sounds {
@@ -63,6 +66,7 @@ impl Default for Sounds {
             low: Sound::built_in("soft"),
             medium: Sound::built_in("bright"),
             high: Sound::built_in("urgent"),
+            ring_on_silent: false,
         }
     }
 }
@@ -263,6 +267,13 @@ impl Store {
                 Priority::High => &mut data.sounds.high,
             };
             *slot = sound;
+            Ok(())
+        })
+    }
+
+    pub fn set_ring_on_silent(&mut self, enabled: bool) -> Result<(), String> {
+        self.change(|data| {
+            data.sounds.ring_on_silent = enabled;
             Ok(())
         })
     }
@@ -542,7 +553,10 @@ mod tests {
         assert!(store.set_sound(Priority::Low, Sound::built_in("custom")).is_err());
         assert!(store.set_sound(Priority::Low, Sound::built_in("nope")).is_err());
         store.set_sound(Priority::Low, Sound::built_in("urgent")).unwrap();
-        assert_eq!(Store::open(path).unwrap().plan().sounds.low.key, "urgent");
+        store.set_ring_on_silent(true).unwrap();
+        let saved = Store::open(path).unwrap().plan().sounds;
+        assert_eq!(saved.low.key, "urgent");
+        assert!(saved.ring_on_silent);
     }
 
     #[test]
