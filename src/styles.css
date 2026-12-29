@@ -305,6 +305,10 @@ fieldset { border: 0; }
 .sound strong { display: block; font-size: 1.15rem; }
 .sound small { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .play { flex: 0 0 48px; height: 48px; border-radius: 50%; background: #000; color: #fff; }
+.play { display: grid; place-items: center; }
+.play svg { width: 22px; height: 22px; fill: currentColor; }
+.play .i-pause, .play.playing .i-play { display: none; }
+.play.playing .i-pause { display: inline; }
 .choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .choices button { min-height: 48px; border-radius: 999px; background: #fff; color: #000; font-size: .78rem; font-weight: 600; transition: background-color .25s, color .25s; }
 .choices button[aria-pressed="true"] { background: #000; color: #fff; }
@@ -313,8 +317,8 @@ fieldset { border: 0; }
 .notice { border-radius: var(--radius); background: var(--yellow); color: #000; font-weight: 600; padding: 14px 20px; margin-bottom: 12px; }
 
 /* ---------- Calendar ---------- */
-/* Soft blur behind the clock and battery while the calendar slides past. It
-   fades out downwards, and clears once the calendar has landed. */
+/* Soft blur behind the clock and battery while the calendar slides past. Its
+   strength follows how far the calendar has travelled (see app.js). */
 .veil {
   position: absolute; top: 0; left: 0; right: 0; z-index: 1;
   height: calc(var(--safe-top) + 44px);
@@ -324,9 +328,8 @@ fieldset { border: 0; }
   backdrop-filter: blur(12px);
   -webkit-mask-image: linear-gradient(#000 35%, transparent);
   mask-image: linear-gradient(#000 35%, transparent);
-  transition: opacity .2s;
+  opacity: 0;
 }
-.overlay.open .veil { opacity: 0; transition: opacity .25s .3s; }
 .grab { display: block; width: 100%; height: 48px; position: relative; }
 .grab::after { content: ""; position: absolute; top: 21px; left: 50%; width: 44px; height: 6px; margin-left: -22px; border-radius: 9px; background: var(--muted); opacity: .6; }
 #calendar { justify-content: flex-start; }
@@ -341,9 +344,9 @@ fieldset { border: 0; }
   background: var(--purple);
   color: #000;
   transform: translateY(calc(-100% - var(--safe-top) - 20px));
-  transition: transform .4s var(--ease);
   will-change: transform;
 }
+#calendar .scrim { transition: none; }
 .overlay.open .calendar { transform: none; }
 .calendar header { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 6px; }
 .calendar h2 { margin: 0; font-weight: 800; }

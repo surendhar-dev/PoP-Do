@@ -1,7 +1,7 @@
 {
   "name": "popdo",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "scripts": {
     "tauri": "tauri",
     "android:init": "tauri android init && node scripts/setup-android.mjs",

@@ -72,9 +72,25 @@ class MainActivity : TauriActivity() {
     callPage("window.onPermissionChanged && window.onPermissionChanged()")
   }
 
-  override fun onDestroy() {
+  override fun onStart() {
+    super.onStart()
+    Reminders.onDone = { callPage("window.onNotificationDone && window.onNotificationDone()") }
+  }
+
+  override fun onStop() {
+    stopPlayer()
+    callPage("window.onPreviewEnded && window.onPreviewEnded()")
+    super.onStop()
+  }
+
+  private fun stopPlayer() {
     player?.release()
     player = null
+  }
+
+  override fun onDestroy() {
+    Reminders.onDone = null
+    stopPlayer()
     super.onDestroy()
   }
 
@@ -164,6 +180,16 @@ class MainActivity : TauriActivity() {
     fun pickSound(priority: String) = runOnUiThread { chooseSound(priority) }
 
     @JavascriptInterface
+    fun stopPreview() = runOnUiThread { stopPlayer() }
+
+    /** Tasks marked done from a notification, waiting for Rust to save them. */
+    @JavascriptInterface
+    fun pendingDone(): String = Reminders.pendingDone(applicationContext)
+
+    @JavascriptInterface
+    fun clearPendingDone(ids: String) = Reminders.clearPendingDone(applicationContext, ids)
+
+    @JavascriptInterface
     fun previewSound(key: String, uri: String) = runOnUiThread {
       player?.release()
       // Previews use media volume, so they are heard even on vibrate.
@@ -176,11 +202,16 @@ class MainActivity : TauriActivity() {
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
           )
           setDataSource(applicationContext, Reminders.soundUri(applicationContext, key, uri))
+          setOnCompletionListener {
+            stopPlayer()
+            callPage("window.onPreviewEnded && window.onPreviewEnded()")
+          }
           prepare()
           start()
         }
       } catch (e: Exception) {
         callPage("window.onSoundError(\"That sound can't be played.\")")
+        callPage("window.onPreviewEnded && window.onPreviewEnded()")
         null
       }
     }

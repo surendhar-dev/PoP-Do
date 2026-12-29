@@ -126,6 +126,8 @@ Both need the desktop prerequisites from the link above.
   A custom MP3 is copied to the phone's `Notifications/Popdo` folder (Android 10 and newer).
   Vibrate, silent and notification volume apply unless "Ring on vibrate" is on (it uses alarm
   volume). Previews use media volume. Some battery savers delay reminders.
+- A reminder has **Done** and **Snooze 10 min** buttons. A task marked done there shows as done
+  the next time you open the app.
 - Pull down on Home (below the greeting) to open the calendar.
 - Data is one JSON file in the app's private storage. Uninstalling or "Clear storage" removes it.
   If the file is ever damaged it is renamed to `tasks.corrupt.json`, not deleted.

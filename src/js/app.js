@@ -117,13 +117,54 @@ async function chooseSound(priority, sound) {
   await refresh();
 }
 
-const play = (sound) => window.AndroidShell?.previewSound(sound.key, sound.uri ?? "");
+let playing = null; // priority whose sound is being previewed
+
+function showPlaying(priority) {
+  playing = priority;
+  for (const panel of $$(".sound")) {
+    const on = panel.dataset.priority === priority;
+    const button = panel.querySelector(".play");
+    button.classList.toggle("playing", on);
+    button.setAttribute("aria-label", `${on ? "Stop" : "Play"} the ${panel.dataset.priority} priority sound`);
+  }
+}
+
+function play(priority, sound) {
+  if (!window.AndroidShell) return;
+  showPlaying(priority);
+  window.AndroidShell.previewSound(sound.key, sound.uri ?? "");
+}
+
+function stopPreview() {
+  if (!playing) return;
+  showPlaying(null);
+  window.AndroidShell?.stopPreview();
+}
+window.onPreviewEnded = () => showPlaying(null);
+
+// "Done" pressed on a notification is stored by Android; Rust applies it here.
+async function applyPendingDone() {
+  if (!window.AndroidShell) return;
+  const applied = [];
+  for (const id of JSON.parse(window.AndroidShell.pendingDone())) {
+    try {
+      await invoke("set_done", { id, done: true });
+      applied.push(id);
+    } catch (error) {
+      if (String(error).includes("no longer exists")) applied.push(id);
+    }
+  }
+  if (!applied.length) return;
+  window.AndroidShell.clearPendingDone(JSON.stringify(applied));
+  sentPlan = ""; // Android changed its copy, so send the plan again
+}
+window.onNotificationDone = () => refresh();
 
 // Called by MainActivity.kt.
 window.onSoundPicked = async (priority, name, uri) => {
   const sound = { key: "custom", name, uri };
   await chooseSound(priority, sound);
-  play(sound);
+  play(priority, sound);
 };
 window.onSoundError = (message) => toast(message);
 window.onPermissionChanged = () => state.view && renderSounds();
@@ -132,6 +173,7 @@ window.onPermissionChanged = () => state.view && renderSounds();
 let latestRequest = 0;
 async function refresh() {
   const request = ++latestRequest;
+  await applyPendingDone();
   const view = await invoke("get_view", {
     query: { date: state.selected, doneTab: state.doneTab, search: state.search },
   });
@@ -292,6 +334,7 @@ function card(task, seen) {
 
 // ---------- Screens ----------
 function showScreen(name) {
+  if (name !== "settings") stopPreview();
   state.screen = name;
   $$(".screen").forEach((s) => s.classList.toggle("active", s.id === `screen-${name}`));
   $$("[data-screen]").forEach((b) =>
@@ -465,13 +508,9 @@ function showMonthOfSelection() {
   renderCalendar();
 }
 
-function openCalendar() {
-  openLayer(calendar);
-}
-
 $("#open-calendar").addEventListener("click", () => {
   showMonthOfSelection();
-  openCalendar();
+  openCalendar(0);
 });
 $("#cal-prev").addEventListener("click", () => changeMonth(-1));
 $("#cal-next").addEventListener("click", () => changeMonth(1));
@@ -483,33 +522,74 @@ $("#cal-grid").addEventListener("click", (event) => {
   refresh();
 });
 
-// Pull down on Home: the calendar follows the finger.
+// One "progress" number (0 = hidden, 1 = landed) drives the card, the dimming
+// and the blur together, so they can never get out of step.
 const home = $("#screen-home");
 const panel = $(".calendar");
 const scrim = calendar.querySelector(".scrim");
 const veil = calendar.querySelector(".veil");
 let pull = null;
+let motions = [];
+
+const travel = () => panel.offsetHeight + panel.offsetTop + 16;
+// Strongest mid-way; already gone shortly before the card lands.
+const blurAt = (p) => Math.max(0, Math.min(1, p * 3, (0.9 - p) * 2.5));
+const stylesAt = (p, distance) => [
+  { transform: `translateY(${(p - 1) * distance}px)` },
+  { opacity: p },
+  { opacity: blurAt(p) },
+];
 
 function followFinger(progress) {
-  panel.style.transition = scrim.style.transition = veil.style.transition = "none";
-  panel.style.transform = `translateY(${(progress - 1) * pull.height}px)`;
-  scrim.style.opacity = progress;
-  veil.style.opacity = Math.min(1, progress * 4);
+  stylesAt(progress, pull.distance).forEach((style, i) => Object.assign([panel, scrim, veil][i].style, style));
 }
-const letGo = () => (panel.style.cssText = scrim.style.cssText = veil.style.cssText = "");
+
+// Where the card is right now, if it is still moving.
+function progressNow(resting) {
+  if (!motions.length) return resting;
+  const y = new DOMMatrix(getComputedStyle(panel).transform).m42;
+  return Math.max(0, Math.min(1, 1 + y / travel()));
+}
+
+// Glide from one progress to another. The open/closed CSS takes over at the end.
+function glide(from, to) {
+  motions.forEach((motion) => motion.cancel());
+  motions = [];
+  [panel, scrim, veil].forEach((node) => (node.style.cssText = ""));
+  if (calm.matches || from === to) return Promise.resolve();
+
+  const distance = travel();
+  const steps = Array.from({ length: 25 }, (_, i) => from + (to - from) * (1 - (1 - i / 24) ** 3));
+  const duration = 180 + 160 * Math.abs(to - from);
+  motions = [panel, scrim, veil].map((node, n) =>
+    node.animate(steps.map((p) => stylesAt(p, distance)[n]), { duration }));
+  const running = motions;
+  return Promise.all(running.map((m) => m.finished))
+    .then(() => { if (motions === running) motions = []; })
+    .catch(() => {});
+}
+
+function openCalendar(from) {
+  openLayer(calendar, () => glide(progressNow(1), 0));
+  glide(from, 1);
+}
 
 home.addEventListener("touchstart", (event) => {
   const { clientX: x, clientY: y } = event.touches[0];
   const belowGreeting = y >= $("#dates").getBoundingClientRect().top - 8;
   pull = event.touches.length === 1 && home.scrollTop <= 0 && belowGreeting && layers.length === 0
-    ? { x, y, dragging: false, progress: 0 }
+    ? { x, y, dragging: false, progress: 0, speed: 0, lastY: y, lastTime: event.timeStamp }
     : null;
 }, { passive: true });
 
 home.addEventListener("touchmove", (event) => {
   if (!pull) return;
-  const dx = event.touches[0].clientX - pull.x;
-  const dy = event.touches[0].clientY - pull.y;
+  const { clientX, clientY } = event.touches[0];
+  const dx = clientX - pull.x;
+  const dy = clientY - pull.y;
+  pull.speed = (clientY - pull.lastY) / Math.max(1, event.timeStamp - pull.lastTime);
+  pull.lastY = clientY;
+  pull.lastTime = event.timeStamp;
   if (!pull.dragging) {
     if (dy <= 0 || Math.abs(dx) > dy) {
       if (Math.abs(dx) > 10 || dy < -10) pull = null; // a sideways swipe or a scroll
@@ -520,20 +600,24 @@ home.addEventListener("touchmove", (event) => {
     pull.dragging = true;
     showMonthOfSelection();
     calendar.hidden = false;
-    pull.height = panel.offsetHeight + 40;
+    pull.distance = travel();
   }
   event.preventDefault();
-  pull.progress = Math.max(0, Math.min(1, dy / 260));
+  pull.progress = Math.max(0, Math.min(1, (dy - 12) / pull.distance));
   followFinger(pull.progress);
 }, { passive: false });
 
+// On release the card carries on from exactly where the finger left it.
 function endPull(cancelled) {
   if (pull?.dragging) {
-    const open = !cancelled && pull.progress > 0.35;
-    panel.offsetHeight; // start the transition from where the finger left it
-    letGo();
-    if (open) openCalendar();
-    else setTimeout(() => { if (!calendar.classList.contains("open")) calendar.hidden = true; }, 400);
+    const { progress, speed } = pull;
+    const flicked = speed > 0.4 && progress > 0.15; // a tiny twitch is not a flick
+    const open = !cancelled && speed > -0.4 && (flicked || progress > 0.3);
+    if (open) {
+      openCalendar(progress);
+    } else {
+      glide(progress, 0).then(() => { if (!calendar.classList.contains("open")) calendar.hidden = true; });
+    }
   }
   pull = null;
 }
@@ -555,16 +639,18 @@ calendar.addEventListener("touchend", (event) => {
 // ---------- Sound settings ----------
 for (const card of $$(".sound")) {
   const { priority } = card.dataset;
-  card.querySelector(".play").addEventListener("click", () => play(state.view.sounds[priority]));
+  card.querySelector(".play").addEventListener("click", () =>
+    playing === priority ? stopPreview() : play(priority, state.view.sounds[priority]));
   card.querySelectorAll("[data-sound]").forEach((button) =>
     button.addEventListener("click", () => {
       const key = button.dataset.sound;
       if (key === "custom") {
+        stopPreview();
         if (window.AndroidShell) window.AndroidShell.pickSound(priority);
         else toast("Choosing a file works on the phone.");
         return;
       }
-      play({ key });
+      play(priority, { key });
       chooseSound(priority, { key, name: "", uri: "" });
     }));
 }
